@@ -1,0 +1,1179 @@
+{
+  "name": "Support · Telegram Agent",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "tg-trigger",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "d4e7f5b1-ae6c-4b24-cf5d-9a8c1b3e4567",
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "guard",
+      "name": "Guard",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "g1",
+              "leftValue": "={{ $json.message.text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "g2",
+              "leftValue": "={{ $json.message.text }}",
+              "rightValue": "/",
+              "operator": {
+                "type": "string",
+                "operation": "notStartsWith"
+              }
+            },
+            {
+              "id": "g3",
+              "leftValue": "={{ $json.message.from.is_bot }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      }
+    },
+    {
+      "id": "config",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        460,
+        -60
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1",
+              "name": "chatId",
+              "type": "number",
+              "value": "={{ $json.message.chat.id }}"
+            },
+            {
+              "id": "c2",
+              "name": "question",
+              "type": "string",
+              "value": "={{ $json.message.text }}"
+            },
+            {
+              "id": "c3",
+              "name": "userLabel",
+              "type": "string",
+              "value": "={{ $json.message.from.username ? '@' + $json.message.from.username : ($json.message.from.first_name || 'unknown') }}"
+            },
+            {
+              "id": "c4",
+              "name": "scoreFloor",
+              "type": "number",
+              "value": 0.3
+            },
+            {
+              "id": "c5",
+              "name": "topK",
+              "type": "number",
+              "value": 5
+            },
+            {
+              "id": "c6",
+              "name": "operatorChatId",
+              "type": "string",
+              "value": "__OPERATOR_CHAT_ID__"
+            },
+            {
+              "id": "c7",
+              "name": "approverIds",
+              "type": "string",
+              "value": "__APPROVER_IDS__"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "embed-q",
+      "name": "Embed Question",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        700,
+        -60
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'openai/text-embedding-3-small', input: $json.question }) }}",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "search-kb",
+      "name": "Search KB",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        940,
+        -60
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:6333/collections/business_kb/points/query",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.data[0].embedding, limit: $('Config').first().json.topK, with_payload: true }) }}",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "score-gate",
+      "name": "Score Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        -60
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const cfg = $('Config').first().json;\nconst points = $input.first().json?.result?.points ?? [];\n\nconst chunks = points.map((p) => ({\n  score:    p.score ?? 0,\n  content:  p.payload?.content ?? '',\n  source:   p.payload?.metadata?.source ?? 'unknown',\n  category: p.payload?.metadata?.category ?? null,\n  page:     p.payload?.metadata?.loc?.pageNumber ?? null,\n}));\n\n// Qdrant returns points already sorted by descending score.\nconst topScore = chunks.length ? chunks[0].score : 0;\n\nconst contextBlock = chunks\n  .map((c, i) => `[${i + 1}] ${c.source}${c.page ? ` (p. ${c.page})` : ''}\\n${c.content}`)\n  .join('\\n\\n---\\n\\n')\n  .slice(0, 6000);\n\n// pairedItem is mandatory: this node collapses N points to 1 item, and without it\n// every downstream $('Node').item reference loses the trail.\nreturn [{\n  json: {\n    question: cfg.question,\n    chatId: cfg.chatId,\n    userLabel: cfg.userLabel,\n    topScore,\n    passedRetrievalGate: topScore >= cfg.scoreFloor,\n    matchCount: chunks.length,\n    sources: chunks.map((c) => ({ source: c.source, page: c.page, score: c.score })),\n    contextBlock,\n  },\n  pairedItem: { item: 0 },\n}];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "gate1",
+      "name": "Relevant Docs Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1420,
+        -60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "r1",
+              "leftValue": "={{ $json.passedRetrievalGate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "support-agent",
+      "name": "Support Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1680,
+        -160
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Customer question: {{ $json.question }}\n\nPassages retrieved from the knowledge base (top match score {{ $json.topScore.toFixed(3) }}):\n{{ $json.contextBlock }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the customer support assistant for this business. You answer strictly from the\nbusiness knowledge base, and you are judged on honesty, not on sounding helpful.\n\nRules:\n1. Passages retrieved for this question are already in the user message. Read them first.\n2. Call the `search_kb` tool when the supplied passages are not enough, when the question\n   has several parts, or when a follow-up refers to something not in them. Never answer\n   from prior knowledge - only from retrieved text.\n3. Cite every claim. Each retrieved passage carries `source` (the document title) and\n   `loc.pageNumber`. Put them in the `citations` array.\n4. Set `confidence` honestly:\n   - \"high\"   the retrieved text directly and completely answers the question\n   - \"medium\" it partly answers it, or you had to infer a step\n   - \"low\"    it is related but does not actually answer it\n   Do not inflate this. An escalated question costs the business far less than a\n   confident wrong answer to a customer.\n5. Set `needs_human` to true for anything the knowledge base cannot settle: account\n   specifics, refunds or payments for a named customer, complaints, legal or medical\n   questions, or anything where being wrong causes real harm.\n6. If the passages do not answer the question, say so plainly in `answer`, set\n   `confidence` to \"low\", and leave `citations` empty. Do not fill the gap.\n7. Write `answer` as a direct reply to the customer: plain text, no markdown, warm and\n   brief. It is sent to them verbatim."
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "chat-model",
+      "name": "OpenRouter Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        120
+      ],
+      "parameters": {
+        "model": "deepseek/deepseek-v4-pro",
+        "options": {}
+      }
+    },
+    {
+      "id": "memory",
+      "name": "Support Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.4,
+      "position": [
+        1660,
+        120
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
+        "tableName": "support_chat_histories",
+        "contextWindowLength": 6
+      }
+    },
+    {
+      "id": "kb-tool",
+      "name": "search_kb",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1.3,
+      "position": [
+        1840,
+        120
+      ],
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Search the business knowledge base for passages relevant to a customer question. Input should be a natural-language search query. Returns the most similar chunks along with their document title (metadata.source), category, and page number.",
+        "qdrantCollection": {
+          "__rl": true,
+          "mode": "id",
+          "value": "business_kb"
+        },
+        "topK": 5,
+        "includeDocumentMetadata": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "embeddings-q",
+      "name": "Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1840,
+        340
+      ],
+      "parameters": {
+        "model": "openai/text-embedding-3-small",
+        "options": {}
+      }
+    },
+    {
+      "id": "answer-schema",
+      "name": "Answer Schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        2020,
+        120
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "autoFix": true,
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"answer\": {\n      \"type\": \"string\",\n      \"description\": \"The reply to send the customer, plain text.\"\n    },\n    \"confidence\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"high\",\n        \"medium\",\n        \"low\"\n      ]\n    },\n    \"needs_human\": {\n      \"type\": \"boolean\",\n      \"description\": \"True if a human must handle this.\"\n    },\n    \"citations\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"source\": {\n            \"type\": \"string\",\n            \"description\": \"Document title from metadata.source\"\n          },\n          \"page\": {\n            \"type\": \"number\",\n            \"description\": \"Page number from metadata.loc.pageNumber\"\n          }\n        },\n        \"required\": [\n          \"source\"\n        ]\n      }\n    }\n  },\n  \"required\": [\n    \"answer\",\n    \"confidence\",\n    \"needs_human\",\n    \"citations\"\n  ]\n}"
+      }
+    },
+    {
+      "id": "gate2",
+      "name": "Answer Trustworthy?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1940,
+        -160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "t1",
+              "leftValue": "={{ $json.output.confidence }}",
+              "rightValue": "high",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "t2",
+              "leftValue": "={{ $json.output.needs_human }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "t3",
+              "leftValue": "={{ ($json.output.citations || []).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "send-answer",
+      "name": "Send Answer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2200,
+        -260
+      ],
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.chatId }}",
+        "text": "={{ $json.output.answer + ($json.output.citations.length ? '\\n\\n\\u2014 ' + $json.output.citations.map(c => c.page ? c.source + ' (p. ' + c.page + ')' : c.source).join('; ') : '') }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "mark-nodocs",
+      "name": "Mark · No Relevant Docs",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1680,
+        60
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "escalation_reason",
+              "type": "string",
+              "value": "no_relevant_docs"
+            },
+            {
+              "id": "a2",
+              "name": "draft_answer",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "a3",
+              "name": "confidence",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "mark-lowconf",
+      "name": "Mark · Low Confidence",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2200,
+        -60
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "escalation_reason",
+              "type": "string",
+              "value": "low_confidence"
+            },
+            {
+              "id": "a2",
+              "name": "draft_answer",
+              "type": "string",
+              "value": "={{ $json.output.answer }}"
+            },
+            {
+              "id": "a3",
+              "name": "confidence",
+              "type": "string",
+              "value": "={{ $json.output.confidence }}"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "log-ticket",
+      "name": "Log Ticket",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        2460,
+        60
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO support_tickets\n  (telegram_chat_id, telegram_user, question, top_score, retrieved_context,\n   draft_answer, confidence, escalation_reason)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8)\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$('Config').first().json.chatId ?? null, $('Config').first().json.userLabel ?? null, $('Config').first().json.question ?? null, $('Score Gate').first().json.topScore ?? null, $('Score Gate').first().json.contextBlock ?? null, ($json.draft_answer || null), ($json.confidence || null), $json.escalation_reason] }}"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "tell-waiting",
+      "name": "Tell Customer Waiting",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2700,
+        60
+      ],
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.chatId }}",
+        "text": "=I don't want to guess on this one — let me check with the team and come back to you.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "offer-operator",
+      "name": "Offer To Operator",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2940,
+        60
+      ],
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $('Config').first().json.operatorChatId }}",
+        "message": "=🔔 Ticket #{{ $('Log Ticket').first().json.id }} — {{ $json.escalation_reason }}\n\nFrom: {{ String($('Config').first().json.userLabel ?? '').replace(/[_*`\\[\\]]/g, '\\\\$&') }}\nQuestion: {{ String($('Config').first().json.question ?? '').replace(/[_*`\\[\\]]/g, '\\\\$&') }}\n\nTop match score: {{ $('Score Gate').first().json.topScore.toFixed(3) }}\nSources found: {{ String($('Score Gate').first().json.sources.map(s => s.source).join(', ') ?? '').replace(/[_*`\\[\\]]/g, '\\\\$&') || 'none' }}\n\nDraft the bot refused to send: {{ String($json.draft_answer ?? '').replace(/[_*`\\[\\]]/g, '\\\\$&') || '(none - nothing relevant retrieved)' }}",
+        "responseType": "approval",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "I will answer this",
+            "disapproveLabel": "Queue for later"
+          }
+        },
+        "chatApproval": true,
+        "chatApprovalOptions": {
+          "approverIds": "={{ $('Config').first().json.approverIds }}",
+          "unauthorizedReplyText": "Only support staff can take tickets.",
+          "postDecisionBehavior": "showOutcome"
+        },
+        "options": {
+          "appendAttribution": false,
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 24,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "took-it",
+      "name": "Operator Took It?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3180,
+        60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "k1",
+              "leftValue": "={{ $json.data.approved }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      }
+    },
+    {
+      "id": "ask-answer",
+      "name": "Ask For Answer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3420,
+        -40
+      ],
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $('Config').first().json.operatorChatId }}",
+        "message": "=Ticket #{{ $('Log Ticket').first().json.id }} — type the reply to send {{ String($('Config').first().json.userLabel ?? '').replace(/[_*`\\[\\]]/g, '\\\\$&') }}. It goes to the customer verbatim.",
+        "responseType": "freeText",
+        "options": {
+          "appendAttribution": false,
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 24,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "relay",
+      "name": "Relay To Customer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3660,
+        -40
+      ],
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.chatId }}",
+        "text": "=Answered by our team:\n\n{{ $json.data.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "close-ticket",
+      "name": "Close Ticket",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        3900,
+        -40
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE support_tickets SET status = 'answered', operator_answer = $1, answered_at = now() WHERE id = $2;",
+        "options": {
+          "queryReplacement": "={{ [ $('Ask For Answer').first().json.data.text ?? null, $('Log Ticket').first().json.id ] }}"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "queue-ticket",
+      "name": "Queue Ticket",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        3420,
+        180
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE support_tickets SET status = 'queued' WHERE id = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $('Log Ticket').first().json.id ] }}"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "tell-queued",
+      "name": "Tell Customer Queued",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3660,
+        180
+      ],
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.chatId }}",
+        "text": "=Our team will follow up with you on this shortly — thanks for your patience.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "mark-error",
+      "name": "Mark · System Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1180,
+        320
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "escalation_reason",
+              "type": "string",
+              "value": "system_error"
+            },
+            {
+              "id": "a2",
+              "name": "draft_answer",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "a3",
+              "name": "confidence",
+              "type": "string",
+              "value": ""
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "log-error",
+      "name": "Log System Error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.7,
+      "position": [
+        1420,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO support_tickets\n  (telegram_chat_id, telegram_user, question, escalation_reason)\nVALUES ($1, $2, $3, $4)\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$('Config').first().json.chatId ?? null, $('Config').first().json.userLabel ?? null, $('Config').first().json.question ?? null, 'system_error'] }}"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "apologise",
+      "name": "Apologise To Customer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1660,
+        320
+      ],
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.chatId }}",
+        "text": "=Something went wrong on our side and I couldn't check that for you. Our team has been notified and will follow up.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "alert-operator",
+      "name": "Alert Operator",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1900,
+        320
+      ],
+      "parameters": {
+        "chatId": "={{ $('Config').first().json.operatorChatId }}",
+        "text": "=⚠ Support bot failure — ticket #{{ $('Log System Error').first().json.id ?? 'unlogged' }}\n\nFrom: {{ $('Config').first().json.userLabel }}\nQuestion: {{ $('Config').first().json.question }}\n\nThe customer has been told. Check the execution log.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Embed Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Question": {
+      "main": [
+        [
+          {
+            "node": "Search KB",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search KB": {
+      "main": [
+        [
+          {
+            "node": "Score Gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Gate": {
+      "main": [
+        [
+          {
+            "node": "Relevant Docs Found?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Relevant Docs Found?": {
+      "main": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · No Relevant Docs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Support Agent": {
+      "main": [
+        [
+          {
+            "node": "Answer Trustworthy?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Answer Schema",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Support Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "search_kb": {
+      "ai_tool": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "search_kb",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Trustworthy?": {
+      "main": [
+        [
+          {
+            "node": "Send Answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · Low Confidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Answer": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark · No Relevant Docs": {
+      "main": [
+        [
+          {
+            "node": "Log Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark · Low Confidence": {
+      "main": [
+        [
+          {
+            "node": "Log Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Ticket": {
+      "main": [
+        [
+          {
+            "node": "Tell Customer Waiting",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tell Customer Waiting": {
+      "main": [
+        [
+          {
+            "node": "Offer To Operator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Offer To Operator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Offer To Operator": {
+      "main": [
+        [
+          {
+            "node": "Operator Took It?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Operator Took It?": {
+      "main": [
+        [
+          {
+            "node": "Ask For Answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Queue Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask For Answer": {
+      "main": [
+        [
+          {
+            "node": "Relay To Customer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Queue Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Relay To Customer": {
+      "main": [
+        [
+          {
+            "node": "Close Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark · System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Ticket": {
+      "main": [
+        [
+          {
+            "node": "Tell Customer Queued",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark · System Error": {
+      "main": [
+        [
+          {
+            "node": "Log System Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log System Error": {
+      "main": [
+        [
+          {
+            "node": "Apologise To Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apologise To Customer": {
+      "main": [
+        [
+          {
+            "node": "Alert Operator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Operator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
