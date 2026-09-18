@@ -1,0 +1,9 @@
+{
+  "_comment": "Copy to deploy.config.json and fill in. deploy.config.json is GITIGNORED. These are ids, never secrets: the bot token itself lives only in the n8n credential store. deploy.js substitutes each value into the __PLACEHOLDER__ of the same name when it deploys.",
+
+  "operatorChatId": "-1001234567890",
+  "approverIds": "111111111,222222222",
+
+  "_telegramCredId": "Id of a `telegramApi` credential holding the bot token. Create it in the n8n UI (Credentials -> Telegram). The token must never be pasted into a node field or into this repo.",
+  "telegramCredId": "abcdefGHIJKL1234"
+}
