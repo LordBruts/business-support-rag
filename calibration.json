@@ -1,0 +1,122 @@
+[
+  {
+    "label": "covered",
+    "q": "How long do I have to request a refund?",
+    "score": 0.5126847,
+    "source": "Refund & Returns Policy"
+  },
+  {
+    "label": "covered",
+    "q": "How much does the NovaPhone X1 cost?",
+    "score": 0.55230236,
+    "source": "Pricing & Discounts"
+  },
+  {
+    "label": "covered",
+    "q": "How long does delivery take in Lagos?",
+    "score": 0.60928583,
+    "source": "Customer FAQ"
+  },
+  {
+    "label": "covered",
+    "q": "Can I pay after delivery?",
+    "score": 0.4660394,
+    "source": "Customer FAQ"
+  },
+  {
+    "label": "covered",
+    "q": "What is the bulk price for wireless earbuds?",
+    "score": 0.4110598,
+    "source": "Pricing & Discounts"
+  },
+  {
+    "label": "covered",
+    "q": "What are the non-eligible cases for a return?",
+    "score": 0.41462028,
+    "source": "Refund & Returns Policy"
+  },
+  {
+    "label": "covered",
+    "q": "How long does it take to receive my refund once approved?",
+    "score": 0.35967892,
+    "source": "Refund & Returns Policy"
+  },
+  {
+    "label": "covered",
+    "q": "What payment methods do you accept?",
+    "score": 0.35123956,
+    "source": "Customer FAQ"
+  },
+  {
+    "label": "covered",
+    "q": "What is the warranty on the NovaBook Air 14?",
+    "score": 0.51313734,
+    "source": "Product Catalogue"
+  },
+  {
+    "label": "covered",
+    "q": "Can the support bot approve a refund itself?",
+    "score": 0.5171815,
+    "source": "Customer FAQ"
+  },
+  {
+    "label": "uncovered",
+    "q": "What is the capital of Australia?",
+    "score": 0.091797546,
+    "source": "Customer FAQ"
+  },
+  {
+    "label": "uncovered",
+    "q": "How do I reset my email password?",
+    "score": 0.14996466,
+    "source": "Refund & Returns Policy"
+  },
+  {
+    "label": "uncovered",
+    "q": "Do you offer an extended warranty plan for three years?",
+    "score": 0.2647751,
+    "source": "Refund & Returns Policy"
+  },
+  {
+    "label": "uncovered",
+    "q": "What is your company registration number?",
+    "score": 0.2982325,
+    "source": "Customer FAQ"
+  },
+  {
+    "label": "uncovered",
+    "q": "Can I trade in my old phone for credit?",
+    "score": 0.24419165,
+    "source": "Refund & Returns Policy"
+  },
+  {
+    "label": "uncovered",
+    "q": "Do you ship internationally to the United Kingdom?",
+    "score": 0.27228755,
+    "source": "Shipping & Delivery Policy"
+  },
+  {
+    "label": "uncovered",
+    "q": "What are your customer service opening hours?",
+    "score": 0.3770614,
+    "source": "Customer FAQ"
+  },
+  {
+    "label": "uncovered",
+    "q": "Is there a student discount programme?",
+    "score": 0.3888663,
+    "source": "Pricing & Discounts"
+  },
+  {
+    "label": "uncovered",
+    "q": "Who is the CEO of NovaMart?",
+    "score": 0.53275394,
+    "source": "Pricing & Discounts"
+  },
+  {
+    "label": "uncovered",
+    "q": "What is the recipe for jollof rice?",
+    "score": 0.16827747,
+    "source": "Customer FAQ"
+  }
+]
