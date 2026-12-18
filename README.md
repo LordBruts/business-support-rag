@@ -20,10 +20,10 @@ implementation. The comparison table below says what changed and why.
 | Qdrant `business_kb` | **6 chunks** from 5 documents, `size: 1536`, `distance: Cosine` |
 | Postgres `support_tickets` | created, owned by `rag_assistant`, 4 test rows |
 | Public URL | a `cloudflared` quick tunnel — the hostname **changes on every restart**, see [Infrastructure](#infrastructure) |
-| Remaining | the operator button tap (HMAC-signed, cannot be automated) |
+| Operator buttons | **tested live 2026-12-18**: *Queue for later* → ticket `queued`; *I will answer this* → reply relayed, ticket `answered` |
 
-Everything is verified end-to-end except the human half of the human-in-the-loop, which by
-construction needs a human. See [What's left](#whats-left).
+Everything is verified end-to-end, including the human half of the human-in-the-loop, which
+was tapped by hand on 2026-12-18. See [Operator test](#operator-test-2026-12-18).
 
 ---
 
@@ -267,18 +267,18 @@ Ticket #4 (`C:/Program Files/Git/start`) is an artifact of a test where Git Bash
 
 ---
 
-## What's left
+## Operator test (2026-12-18)
 
-**One thing: tap a button.** Four escalations are parked in the operator group
-("Business AI Operators") with **I will answer this** / **Queue for later** buttons.
+The one step a script cannot do, because each button's callback is HMAC-signed: a person tapping
+the operator buttons. Done by hand on 2026-12-18 with two questions no document covers, so both
+stopped at Gate 1 (`no_relevant_docs`) without a chat-model call.
 
-- Tap **Queue for later** on one → ticket flips to `queued`, customer is told the team will
-  follow up.
-- Tap **I will answer this** on another → you get a free-text prompt, and whatever you type is
-  relayed to the customer prefixed *"Answered by our team:"*, ticket flips to `answered` with
-  your text stored.
+| Question | Operator tapped | Ticket | Customer got |
+|---|---|---|---|
+| "What is the capital of France?" | **I will answer this**, typed "Paris" | #11 → `answered`, `operator_answer = 'Paris'` | *"Answered by our team: Paris"* |
+| "What is the capital of Australia?" | **Queue for later** | #10 → `queued` | a message that the team will follow up |
 
-Then `SELECT id, status, operator_answer FROM support_tickets;` should show both outcomes.
+Checked afterwards with `SELECT id, status, operator_answer FROM support_tickets;`.
 
 ---
 
