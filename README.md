@@ -19,7 +19,7 @@ implementation. The comparison table below says what changed and why.
 | `Support · Score Probe (temporary)` | `OMQzI5TYfCBkaxsf` · deployed, **inactive** — recreated by `calibrate.js` |
 | Qdrant `business_kb` | **6 chunks** from 5 documents, `size: 1536`, `distance: Cosine` |
 | Postgres `support_tickets` | created, owned by `rag_assistant`, 4 test rows |
-| Public URL | a `cloudflared` quick tunnel — the hostname **changes on every restart**, see [Infrastructure](#infrastructure) |
+| Public URL | the `ngrok-n8n` fixed domain (`WEBHOOK_URL` in `infra/.env`), stable across restarts, see [Infrastructure](#infrastructure) |
 | Operator buttons | **tested live 2026-12-18**: *Queue for later* → ticket `queued`; *I will answer this* → reply relayed, ticket `answered` |
 
 Everything is verified end-to-end, including the human half of the human-in-the-loop, which
@@ -320,24 +320,20 @@ The n8n instance is the source of truth for anything live; these files are the d
 
 ## Infrastructure
 
-n8n was recreated with `WEBHOOK_URL` pointing at a cloudflared quick tunnel. The exact command
-is [`.backup/recreate-n8n.sh`](../../.backup/recreate-n8n.sh); the pre-change config is captured in
-`.backup/n8n-container.json`. Two deliberate changes beyond `WEBHOOK_URL`, both approved:
-`--restart unless-stopped` (was `no`) and `EXECUTIONS_DATA_SAVE_ON_SUCCESS=all` (was `none`).
+n8n runs from [`infra/docker-compose.yml`](../../infra/docker-compose.yml) with `WEBHOOK_URL` set
+to the public ngrok domain, which the `ngrok-n8n` container serves. Both values live in
+`infra/.env`. The compose file keeps the two deliberate changes made on the Windows host:
+`restart: unless-stopped` and `EXECUTIONS_DATA_SAVE_ON_SUCCESS=all`. The Windows-era command is
+kept in [`.backup/recreate-n8n.sh`](../../.backup/recreate-n8n.sh) for reference only.
 
-**The quick tunnel is the weak point.** Its hostname changes every time the `cloudflared-n8n`
-container restarts, and when it does the bot goes deaf until you:
+**The domain is fixed**, so it survives restarts and the Telegram trigger needs no re-save. If it
+ever changes, the bot goes deaf until you:
 
-1. read the new URL from `docker logs cloudflared-n8n`,
-2. update `TUNNEL_URL` in `.backup/recreate-n8n.sh` and re-run it,
+1. update `NGROK_URL` and `WEBHOOK_URL` in `infra/.env`,
+2. recreate both containers: `docker compose -f infra/docker-compose.yml up -d ngrok n8n`,
 3. open the workflow in n8n and re-save it so the trigger re-registers with Telegram.
 
-A **named** Cloudflare tunnel with a stable hostname (free account + a domain) removes this
-entirely and is the right fix if the bot is meant to stay up.
-
-Local DNS on this machine returns only AAAA records for `*.trycloudflare.com` and the host has
-no IPv6 egress, so curling the tunnel from here needs
-`--resolve <host>:443:<A-record>`. Telegram's resolvers are unaffected.
+ngrok allows one agent per domain, so only one machine can serve it at a time.
 
 ---
 
